@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ko">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>리릭 뮤직 · 리릭비디오</title><link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script></head>
+<body>
+<main>
+  <header><a class="brand" href="/" aria-label="리릭 뮤직 홈"><span class="brand-icon">♫</span> 리릭 뮤직</a><span class="privacy"><i></i> 이 PC에서만 처리</span></header>
+  <section class="intro"><div><h1 class="music-heading">MY MUSIC, MY VIDEO</h1><p>음원을 올리고 화면을 확인해보세요.</p></div><button class="text-button" id="sample" type="button">샘플로 둘러보기 ↗</button></section>
+  <div class="workspace"><div class="editor-column"><section class="preview-wrap" aria-label="입력 미리보기">
+    <div class="preview" id="preview">
+      <div class="preview-shade"></div>
+      <div class="artwork"><div class="vinyl"><div class="vinyl-label"></div></div><div class="cover" id="cover-preview"><span>♫</span><small>YOUR MUSIC</small></div></div>
+      <div class="track"><strong id="track-title">당신의 음악이 시작될 자리</strong><span id="track-subtitle">MP3 또는 WAV 파일을 선택하세요</span></div>
+      <div class="lyrics" id="lyrics-preview"><p class="faded">한 줄의 가사가</p><p class="active">하나의 장면이 되도록</p><p class="faded">당신의 이야기를 담아보세요</p></div>
+      <div class="visualizer" aria-hidden="true"></div>
+      <div class="timeline"><div id="timeline-fill"></div><span id="seek-thumb" class="seek-thumb"></span><input id="seek" type="range" min="0" max="0" step="0.1" value="0" disabled aria-label="재생 위치"></div>
+      <div class="times"><span id="elapsed">00:00</span><span id="duration">00:00</span></div>
+      <button id="play" class="play" type="button" disabled aria-label="음원 재생">▶</button>
+      <button id="back5" class="skip back5" type="button" disabled aria-label="5초 뒤로">↶ 5초</button><button id="forward5" class="skip forward5" type="button" disabled aria-label="5초 앞으로">5초 ↷</button>
+      <span class="preview-label">입력 미리보기</span>
+    </div>
+    <p class="preview-help">MP3만 올려도 재생할 수 있어요. SRT 가사를 추가하면 MP4로 저장할 수 있습니다. 커버는 선택 사항이에요.</p>
+    <audio id="audio" preload="metadata"></audio>
+  </section>
+  <section class="customize-bar" aria-label="디자인과 자막 글꼴 선택"><div class="design-compact"><span class="setting-label">디자인</span><div id="theme-list" class="theme-list" aria-label="영상 디자인 선택"></div><input id="background-file" type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png" hidden><div class="background-actions"><button id="background-change" type="button">배경 이미지 선택</button><button id="background-clear" type="button" hidden>배경 해제</button><span id="background-label">JPG · PNG / 최대 20MB</span></div></div><div class="font-settings"><label class="setting-label" for="font-select">자막 글꼴 <span class="free-label">무료</span></label><select id="font-select" aria-label="자막 글꼴"></select><span id="font-sample" class="font-sample">가사를 나답게, 아름답게</span></div></section>
+  <section class="inputs" aria-label="영상 재료 선택">
+    <label class="upload audio-upload" id="drop-zone" for="audio-file"><span class="upload-icon">↑</span><span class="upload-copy"><strong id="audio-label">음원을 여기 놓거나 클릭하세요</strong><small>MP3 · WAV / 최대 256MB</small></span><span class="file-action">음원 선택</span><input id="audio-file" type="file" accept=".mp3,.wav,audio/mpeg,audio/wav"></label>
+    <div class="extras">
+      <label class="upload compact" for="cover-file"><span class="upload-icon">▧</span><span class="upload-copy"><strong>커버 이미지 · 선택</strong><small id="cover-label">생략하면 기본 커버 / JPG · PNG</small></span><span class="plus">＋</span><input id="cover-file" type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png"></label>
+      <label class="upload compact" for="srt-file"><span class="upload-icon">≡</span><span class="upload-copy"><strong>SRT 가사</strong><small id="srt-label">시간 정보가 담긴 가사 / 최대 2MB</small></span><span class="plus">＋</span><input id="srt-file" type="file" accept=".srt"></label>
+    </div>
+  </section>
+  <section class="save-row"><div><strong>Full HD · 1920 × 1080</strong><p>30fps · MP4 · 원본 음원 길이에 맞춰 제작</p></div><div class="render-actions"><button id="cancel" class="cancel" type="button" hidden>제작 취소</button><button id="render" class="primary" disabled type="button">영상 만들기 <span>↗</span></button></div></section>
+  <section class="status-box" id="status-box" aria-live="polite"><span id="status">음원과 SRT를 선택하면 영상 만들기 버튼이 켜집니다.</span><progress id="progress" max="100" value="0" hidden></progress><a id="download" class="download" href="/api/download" download hidden>완성된 MP4 저장 ↓</a></section>
+  </div></div>
+  <footer>파일은 외부 서비스로 전송하지 않습니다. 이 PC의 작업 폴더에 제작용 사본이 저장됩니다.</footer>
+</main>
+</body></html>

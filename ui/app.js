@@ -1,0 +1,154 @@
+import {parseSrt} from '/parse-srt.mjs';
+import {THEMES,getTheme} from '/themes.mjs';
+import {createLyricLayout} from '/lyric-layout.mjs';
+import {FONTS,getFont} from '/fonts.mjs';
+const $=id=>document.getElementById(id);
+const files={audio:null,cover:null,srt:null,background:null};let cues=[],audioUrl,coverUrl,backgroundUrl,rendering=false,token,currentRun=null,cancelling=false,selectedTheme='midnight',selectedFont='pretendard',fontLoading=false;
+const audio=$('audio'),status=$('status');
+const stamp=value=>`${Math.floor(value/60).toString().padStart(2,'0')}:${Math.floor(value%60).toString().padStart(2,'0')}`;
+const message=(text,error=false)=>{status.textContent=text;$('status-box').classList.toggle('error',error);};
+const ready=()=>{$('render').disabled=rendering||fontLoading||!files.audio||!files.srt;$('cancel').hidden=!rendering;$('cancel').disabled=cancelling;for(const kind of Object.keys(files))$(kind+'-file').disabled=rendering;$('sample').disabled=rendering;$('background-change').disabled=rendering;$('background-clear').disabled=rendering;$('font-select').disabled=rendering||fontLoading;document.querySelectorAll('.theme-card').forEach(button=>button.disabled=rendering);};
+async function cancelServer(){
+  token??=(await (await fetch('/api/session')).json()).token;
+  const response=await fetch('/api/cancel',{method:'POST',headers:{'X-MusicStep-Token':token}});
+  if(!response.ok)throw new Error((await response.json()).error);
+}
+$('cancel').addEventListener('click',async()=>{
+  cancelling=true;ready();message('제작을 중단하고 있습니다.');
+  try{
+    if(currentRun&&!currentRun.started){currentRun.cancelRequested=true;if(!currentRun.starting)currentRun.controller.abort();return;}
+    await cancelServer();poll();
+  }catch(error){cancelling=false;ready();message(error.message,true);poll();}
+});
+const bars=Array.from({length:42},()=>{const bar=document.createElement('i');bar.style.height='8%';$('preview').querySelector('.visualizer').append(bar);return bar;});
+let audioContext,analyser,frequencyData,animationFrame,mediaSource;
+async function prepareVisualizer(){
+  if(!audioContext){
+    const Context=window.AudioContext||window.webkitAudioContext;
+    if(!Context)throw new Error('이 브라우저는 실시간 오디오 분석을 지원하지 않습니다.');
+    audioContext=new Context();analyser=audioContext.createAnalyser();analyser.fftSize=2048;analyser.smoothingTimeConstant=.65;
+    mediaSource=audioContext.createMediaElementSource(audio);mediaSource.connect(analyser);analyser.connect(audioContext.destination);frequencyData=new Uint8Array(analyser.frequencyBinCount);
+    audioContext.addEventListener('statechange',()=>{$('preview').dataset.audioContext=audioContext.state;});
+  }
+  if(audioContext.state==='suspended')await audioContext.resume();
+  $('preview').dataset.audioContext=audioContext.state;
+}
+function drawSpectrum(){
+  if(!analyser||audio.paused)return;
+  analyser.getByteFrequencyData(frequencyData);
+  $('preview').dataset.audioTime=String(audio.currentTime);
+  const step=audioContext.sampleRate/analyser.fftSize;
+  bars.forEach((bar,i)=>{
+    const center=45*(14000/45)**(i/(bars.length-1));
+    let energy=0;
+    const bin=Math.max(0,Math.min(frequencyData.length-1,Math.round(center/step)));
+    for(let k=Math.max(0,bin-1);k<=Math.min(frequencyData.length-1,bin+1);k++)energy=Math.max(energy,frequencyData[k]/255);
+    bar.style.height=`${8+92*energy**1.5}%`;
+  });
+  animationFrame=requestAnimationFrame(drawSpectrum);
+}
+function applyTheme(id){
+  const theme=getTheme(id);selectedTheme=id;$('preview').classList.remove('custom-background');const preview=$('preview');preview.dataset.theme=id;
+  for(const [name,value] of Object.entries({ink:theme.foreground,muted:theme.muted,accent:theme.accent,'accent-soft':theme.accentSoft,'theme-background':theme.gradient}))preview.style.setProperty('--'+name,value);
+  document.querySelectorAll('.theme-card').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.theme===id&&button.id!=='custom-background')));
+}
+for(const [index,theme] of THEMES.entries()){
+  const button=document.createElement('button');button.type='button';button.className='theme-card';button.dataset.theme=theme.id;button.setAttribute('aria-label',theme.name);
+  const thumbnail=document.createElement('span');thumbnail.className='theme-thumbnail';thumbnail.dataset.artwork=theme.artwork;thumbnail.style.background=theme.gradient;thumbnail.style.setProperty('--thumb-ink',theme.foreground);thumbnail.style.setProperty('--thumb-accent',theme.accent);
+  const art=document.createElement('span');art.className='thumb-art';const disc=document.createElement('span');disc.className='thumb-disc';const lines=document.createElement('span');lines.className='thumb-lines';for(let i=0;i<3;i++)lines.append(document.createElement('i'));thumbnail.append(disc,art,lines);
+  const details=document.createElement('span');details.className='theme-details';const name=document.createElement('strong');name.textContent=theme.name;const description=document.createElement('small');description.textContent=theme.description;const number=document.createElement('span');number.className='theme-number';number.textContent=String(index+1).padStart(2,'0');details.append(name,description,number);button.append(thumbnail,details);button.addEventListener('click',()=>applyTheme(theme.id));$('theme-list').append(button);
+}
+const custom=document.createElement('button');custom.type='button';custom.id='custom-background';custom.className='theme-card';custom.innerHTML='<span class="theme-thumbnail custom-thumbnail">＋</span><span class="theme-details"><strong>내 배경</strong></span>';custom.setAttribute('aria-pressed','false');custom.addEventListener('click',()=>$('background-file').click());$('theme-list').append(custom);
+$('background-change').addEventListener('click',()=>$('background-file').click());
+$('background-clear').addEventListener('click',()=>{files.background=null;if(backgroundUrl)URL.revokeObjectURL(backgroundUrl);backgroundUrl=null;$('preview').style.removeProperty('--custom-background');$('preview').classList.remove('custom-background');$('background-clear').hidden=true;$('background-label').textContent='JPG · PNG / 최대 20MB';custom.setAttribute('aria-pressed','false');$('background-file').value='';applyTheme(selectedTheme);});
+applyTheme(selectedTheme);
+const lyricLayouts=new Map(),measureContext=document.createElement('canvas').getContext('2d');
+function lyricLayout(text){const choice=getFont(selectedFont),key=selectedFont+':'+text;if(!lyricLayouts.has(key))lyricLayouts.set(key,createLyricLayout(text,(value,size,weight)=>{measureContext.font=`${choice.activeWeight===400?400:weight} ${size}px ${choice.family}`;return measureContext.measureText(value).width;}));return lyricLayouts.get(key);}
+const loadedFonts=new Map();
+for(const choice of FONTS){const option=document.createElement('option');option.value=choice.id;option.textContent=choice.name;$('font-select').append(option);}
+async function selectFont(id){
+  const choice=getFont(id);fontLoading=true;ready();
+  try{
+    if(!loadedFonts.has(id))loadedFonts.set(id,Promise.all(choice.faces.map(async source=>{const face=await new FontFace(choice.family,`url(/${source.asset})`,{weight:source.weight}).load();document.fonts.add(face);})));
+    await loadedFonts.get(id);selectedFont=id;$('lyrics-preview').style.fontFamily=choice.family;$('font-sample').style.fontFamily=choice.family;lyricLayouts.clear();updateLyrics();
+  }catch{loadedFonts.delete(id);$('font-select').value=selectedFont;message('글꼴을 불러오지 못했습니다. 다시 선택해주세요.',true);}
+  finally{fontLoading=false;ready();}
+}
+$('font-select').addEventListener('change',()=>selectFont($('font-select').value));
+document.fonts.ready.then(()=>{lyricLayouts.clear();updateLyrics();});
+async function select(kind,file){
+  if(!file||rendering)return;
+  const settings={audio:{ext:/\.(mp3|wav)$/i,limit:256},cover:{ext:/\.(jpe?g|png)$/i,limit:20},srt:{ext:/\.srt$/i,limit:2},background:{ext:/\.(jpe?g|png)$/i,limit:20}}[kind];
+  if(!settings.ext.test(file.name)||!file.size||file.size>settings.limit*1024*1024){if(kind!=='background')files[kind]=null;ready();message(`파일 형식 또는 크기를 확인해주세요. 최대 ${settings.limit}MB입니다.`,true);return;}
+  try{
+    if(kind==='audio'){
+      audio.pause();if(audioUrl)URL.revokeObjectURL(audioUrl);audioUrl=URL.createObjectURL(file);audio.src=audioUrl;
+      $('track-title').textContent=file.name.replace(/\.[^.]+$/,'');$('track-subtitle').textContent='재생 버튼으로 음악을 들어보세요';$('audio-label').textContent=file.name;$('play').disabled=false;
+     }else if(kind==='background'){
+      const bitmap=await createImageBitmap(file);bitmap.close();
+      if(backgroundUrl)URL.revokeObjectURL(backgroundUrl);backgroundUrl=URL.createObjectURL(file);
+      $('preview').style.setProperty('--custom-background',`url("${backgroundUrl}")`);$('preview').classList.add('custom-background');document.querySelectorAll('.theme-card').forEach(button=>button.setAttribute('aria-pressed',String(button===custom)));$('background-label').textContent=file.name;$('background-clear').hidden=false;
+    }else if(kind==='cover'){
+      if(coverUrl)URL.revokeObjectURL(coverUrl);coverUrl=URL.createObjectURL(file);
+      $('cover-preview').style.backgroundImage=`url("${coverUrl}")`;$('cover-preview').replaceChildren();$('cover-label').textContent=file.name;
+    }else{
+      const data=new Uint8Array(await file.arrayBuffer());const encoding=data[0]===255&&data[1]===254?'utf-16le':data[0]===254&&data[1]===255?'utf-16be':'utf-8';
+      cues=parseSrt(new TextDecoder(encoding,{fatal:true}).decode(data));$('srt-label').textContent=`${file.name} · ${cues.length}구간`;
+    }
+    files[kind]=file;$('download').hidden=true;ready();updateLyrics();
+    message(files.audio&&files.srt?'준비됐습니다. 커버를 생략하면 기본 이미지로 MP4를 제작합니다.':'음원을 재생해보고 SRT 가사를 추가해주세요. 커버는 선택 사항입니다.');
+  }catch(error){if(kind!=='background')files[kind]=null;ready();message(error.message,true);}
+}
+function updateLyrics(){
+  if(!cues.length)return;
+  const current=Math.max(0,cues.findLastIndex(cue=>cue.start<=audio.currentTime));
+  const rows=[cues[current-1]?.text||'',cues[current].text,cues[current+1]?.text||''];
+  const container=$('lyrics-preview');container.replaceChildren();
+  rows.forEach((text,i)=>{const p=document.createElement('p');p.className=i===1?'active':'faded';p.style.fontWeight=i===1?String(getFont(selectedFont).activeWeight):'400';if(text){try{const layout=lyricLayout(text);p.style.fontSize=`${(i===1?layout.activeSize:layout.restingSize)/1920*100}cqw`;p.textContent=layout.lines.join('\n');}catch{p.textContent=text;}}container.append(p);});
+}
+for(const kind of Object.keys(files))$(kind+'-file').addEventListener('change',event=>select(kind,event.target.files[0]));
+function updatePlayback(){
+  const time=Number.isFinite(audio.currentTime)?audio.currentTime:0,percent=audio.duration?time/audio.duration*100:0;
+  $('elapsed').textContent=stamp(time);$('timeline-fill').style.width=`${percent}%`;$('seek-thumb').style.left=`${percent}%`;$('seek').value=String(time);$('seek').setAttribute('aria-valuetext',`${stamp(time)} / ${stamp(audio.duration||0)}`);updateLyrics();
+}
+function seekTo(time){if(!Number.isFinite(audio.duration))return;audio.currentTime=Math.max(0,Math.min(audio.duration,time));updatePlayback();}
+audio.addEventListener('loadedmetadata',()=>{$('duration').textContent=stamp(audio.duration);$('seek').max=String(audio.duration);$('seek').disabled=false;$('back5').disabled=false;$('forward5').disabled=false;updatePlayback();if(cues.some(cue=>cue.end>audio.duration+.001))message('SRT 가사가 음원 길이를 초과합니다. 가사 시간을 확인해주세요.',true);});
+audio.addEventListener('timeupdate',updatePlayback);
+audio.addEventListener('seeked',updatePlayback);
+$('seek').addEventListener('input',event=>seekTo(Number(event.target.value)));
+$('back5').addEventListener('click',()=>seekTo(audio.currentTime-5));
+$('forward5').addEventListener('click',()=>seekTo(audio.currentTime+5));
+audio.addEventListener('play',()=>{$('preview').classList.add('playing');$('play').textContent='Ⅱ';$('play').setAttribute('aria-label','음원 일시정지');cancelAnimationFrame(animationFrame);drawSpectrum();});
+audio.addEventListener('pause',()=>{$('preview').classList.remove('playing');$('play').textContent='▶';$('play').setAttribute('aria-label','음원 재생');cancelAnimationFrame(animationFrame);bars.forEach(bar=>bar.style.height='8%');});
+audio.addEventListener('error',()=>message('이 음원은 브라우저에서 재생할 수 없습니다. 정상 MP3 또는 WAV를 선택해주세요.',true));
+$('play').addEventListener('click',async()=>{if(!audio.paused){audio.pause();return;}try{await prepareVisualizer();await audio.play();}catch(error){message(error.message,true);}});
+const zone=$('drop-zone');zone.addEventListener('dragover',event=>{event.preventDefault();zone.classList.add('dragover');});zone.addEventListener('dragleave',()=>zone.classList.remove('dragover'));zone.addEventListener('drop',event=>{event.preventDefault();zone.classList.remove('dragover');select('audio',event.dataTransfer.files[0]);});
+$('sample').addEventListener('click',async()=>{
+  try{for(const [kind,name] of [['audio','안전 버전 테스트.wav'],['cover','cover.png'],['srt','lyrics.srt']]){const response=await fetch('/sample/'+kind);if(!response.ok)throw new Error('샘플을 읽을 수 없습니다.');await select(kind,new File([await response.blob()],name));}}
+  catch(error){message(error.message,true);}
+});
+async function poll(){
+  try{const response=await fetch('/api/status');const value=await response.json();
+    if(value.state==='rendering'||value.state==='cancelling'){rendering=true;cancelling=value.state==='cancelling';ready();$('progress').hidden=false;$('progress').value=value.progress;message(value.message);setTimeout(poll,1000);}
+    else if(['complete','error','cancelled'].includes(value.state)){rendering=false;cancelling=false;currentRun=null;ready();$('render').innerHTML='영상 만들기 <span>↗</span>';$('progress').hidden=true;message(value.message,value.state==='error');$('download').hidden=value.state!=='complete';}
+  }catch{rendering=false;ready();message('화면 서버와 연결이 끊겼습니다. Codex에서 서버 상태를 확인해주세요.',true);}
+}
+$('render').addEventListener('click',async()=>{
+  const run={controller:new AbortController(),started:false,starting:false,cancelRequested:false};currentRun=run;
+  rendering=true;cancelling=false;ready();audio.pause();$('download').hidden=true;$('render').textContent='제작 중…';message('이 PC의 작업 폴더로 파일을 준비하고 있습니다.');
+  try{
+    token??=(await (await fetch('/api/session')).json()).token;
+    for(const kind of ['audio','cover','srt','background']){
+      if(!files[kind])continue;
+      const response=await fetch('/api/upload/'+kind,{method:'PUT',headers:{'X-MusicStep-Token':token,'X-Filename':encodeURIComponent(files[kind].name),'Content-Type':'application/octet-stream'},body:files[kind],signal:run.controller.signal});
+      if(!response.ok)throw new Error((await response.json()).error);
+    }
+    if(run.cancelRequested)throw new DOMException('취소','AbortError');
+    run.starting=true;
+    const response=await fetch('/api/render',{method:'POST',headers:{'X-MusicStep-Token':token,'X-MusicStep-Theme':selectedTheme,'X-MusicStep-Font':selectedFont,'X-Use-Default-Cover':files.cover?'0':'1','X-Use-Background':files.background&&$('preview').classList.contains('custom-background')?'1':'0'}});if(!response.ok)throw new Error((await response.json()).error);
+    run.started=true;
+    if(run.cancelRequested)await cancelServer();
+    poll();
+  }catch(error){rendering=false;cancelling=false;currentRun=null;ready();$('render').textContent='영상 만들기 ↗';message(run.cancelRequested?'제작을 취소했습니다. 선택한 파일은 그대로 유지됩니다.':error.message,!run.cancelRequested);}
+});
+fetch('/api/status').then(response=>response.json()).then(value=>{if(value.state==='rendering'||value.state==='cancelling'){rendering=true;ready();poll();}}).catch(()=>{});
