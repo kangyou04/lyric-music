@@ -8,6 +8,7 @@ import {analyzeAudio} from './audio-spectrum.mjs';
 import {probe} from './workflow.mjs';
 import {mediaTool} from './runtime-tools.mjs';
 import {renderConcurrency,renderBrowserMode} from './render-settings.mjs';
+import {getVideoFormat} from '../src/video-format.mjs';
 // Orchestration only. Approved src components and audio analysis are unchanged.
 export async function renderVideo(config,{log=console.log,detail=()=>{}}={}) {
   const {duration,cues}=config;
@@ -19,7 +20,8 @@ export async function renderVideo(config,{log=console.log,detail=()=>{}}={}) {
   const spectrum=analyzeAudio(config.audio,duration);
   await writeFile('public/assets/spectrum.json',JSON.stringify(spectrum));
   let background; if(config.background){inspectCover(config.background);background='assets/background'+path.extname(config.background).toLowerCase();await copyFile(config.background,`public/${background}`);}
-  const inputProps={background,spectrum:'assets/spectrum.json',title:config.title,audio,cover,duration,cues,theme:config.theme||'midnight',font:config.font||'pretendard'};
+  const format=getVideoFormat(config.aspect||'landscape');
+  const inputProps={background,spectrum:'assets/spectrum.json',title:config.title,audio,cover,duration,cues,theme:config.theme||'midnight',font:config.font||'pretendard',aspect:format.id};
   const serveUrl=await bundle({entryPoint:path.resolve('src/index.tsx')});
   const browserOptions={chromeMode:renderBrowserMode(config.browserExecutable),browserExecutable:config.browserExecutable,onBrowserDownload:()=>{throw new Error('자동 브라우저 다운로드는 차단되어 있습니다.');}};
   if(!path.isAbsolute(config.browserExecutable||''))throw new Error('설치된 브라우저의 절대 경로가 필요합니다.');
@@ -35,9 +37,9 @@ export async function renderVideo(config,{log=console.log,detail=()=>{}}={}) {
   await renderMedia({...renderOptions,...encoding});
   log('완성된 영상이 정상적으로 재생되는지 확인하고 있습니다.');
   const result=probe(config.output),video=result.streams.find(s=>s.codec_type==='video'),audioStream=result.streams.find(s=>s.codec_type==='audio');
-  if((await stat(config.output)).size===0||video?.codec_name!=='h264'||video.width!==1920||video.height!==1080||video.avg_frame_rate!=='30/1'||audioStream?.codec_name!=='aac'||Math.abs(Number(result.format.duration)-duration)>1/30+.025)throw new Error('출력 파일 규격 검증에 실패했습니다.');
+  if((await stat(config.output)).size===0||video?.codec_name!=='h264'||video.width!==format.width||video.height!==format.height||video.avg_frame_rate!=='30/1'||audioStream?.codec_name!=='aac'||Math.abs(Number(result.format.duration)-duration)>1/30+.025)throw new Error('출력 파일 규격 검증에 실패했습니다.');
   execFileSync(mediaTool('ffmpeg'),['-v','error','-xerror','-protocol_whitelist','file,pipe','-i',config.output,'-c:v','rawvideo','-f','null','-'],{stdio:['ignore','pipe','pipe'],windowsHide:true});
-  const report={sourceDuration:duration,frameDuration:composition.durationInFrames/30,cueCount:cues.length,title:config.title,theme:inputProps.theme,font:inputProps.font,renderSettings:{chromeMode:browserOptions.chromeMode,concurrency,...encoding},output:result};
+  const report={sourceDuration:duration,frameDuration:composition.durationInFrames/30,cueCount:cues.length,title:config.title,theme:inputProps.theme,font:inputProps.font,aspect:format.id,width:format.width,height:format.height,renderSettings:{chromeMode:browserOptions.chromeMode,concurrency,...encoding},output:result};
   await writeFile(config.verification,JSON.stringify(report,null,2));
   return report;
   }finally{await browser.close({silent:true});}

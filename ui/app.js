@@ -2,12 +2,13 @@ import {parseSrt} from '/parse-srt.mjs';
 import {THEMES,getTheme} from '/themes.mjs';
 import {createLyricLayout} from '/lyric-layout.mjs';
 import {FONTS,getFont} from '/fonts.mjs';
+import {VIDEO_FORMATS,getVideoFormat} from '/video-format.mjs';
 const $=id=>document.getElementById(id);
-const files={audio:null,cover:null,srt:null,background:null};let cues=[],audioUrl,coverUrl,backgroundUrl,rendering=false,token,currentRun=null,cancelling=false,selectedTheme='midnight',selectedFont='pretendard',fontLoading=false;
-const audio=$('audio'),status=$('status');
+const files={audio:null,cover:null,srt:null,background:null};let cues=[],audioUrl,coverUrl,backgroundUrl,rendering=false,token,currentRun=null,cancelling=false,selectedTheme='midnight',selectedFont='pretendard',selectedAspect='landscape',fontLoading=false;
+const audio=$('audio'),status=$('status'),titleInput=$('title-input');
 const stamp=value=>`${Math.floor(value/60).toString().padStart(2,'0')}:${Math.floor(value%60).toString().padStart(2,'0')}`;
 const message=(text,error=false)=>{status.textContent=text;$('status-box').classList.toggle('error',error);};
-const ready=()=>{$('render').disabled=rendering||fontLoading||!files.audio||!files.srt;$('cancel').hidden=!rendering;$('cancel').disabled=cancelling;for(const kind of Object.keys(files))$(kind+'-file').disabled=rendering;$('sample').disabled=rendering;$('background-change').disabled=rendering;$('background-clear').disabled=rendering;$('font-select').disabled=rendering||fontLoading;document.querySelectorAll('.theme-card').forEach(button=>button.disabled=rendering);};
+const ready=()=>{$('render').disabled=rendering||fontLoading||!files.audio||!files.srt;$('cancel').hidden=!rendering;$('cancel').disabled=cancelling;for(const kind of Object.keys(files))$(kind+'-file').disabled=rendering;$('sample').disabled=rendering;$('background-change').disabled=rendering;$('background-clear').disabled=rendering;$('font-select').disabled=rendering||fontLoading;if(titleInput)titleInput.disabled=rendering;document.querySelectorAll('.theme-card,.aspect-button').forEach(button=>button.disabled=rendering);};
 async function cancelServer(){
   token??=(await (await fetch('/api/session')).json()).token;
   const response=await fetch('/api/cancel',{method:'POST',headers:{'X-MusicStep-Token':token}});
@@ -60,8 +61,44 @@ for(const [index,theme] of THEMES.entries()){
 }
 const custom=document.createElement('button');custom.type='button';custom.id='custom-background';custom.className='theme-card';custom.innerHTML='<span class="theme-thumbnail custom-thumbnail">＋</span><span class="theme-details"><strong>내 배경</strong></span>';custom.setAttribute('aria-pressed','false');custom.addEventListener('click',()=>$('background-file').click());$('theme-list').append(custom);
 $('background-change').addEventListener('click',()=>$('background-file').click());
-$('background-clear').addEventListener('click',()=>{files.background=null;if(backgroundUrl)URL.revokeObjectURL(backgroundUrl);backgroundUrl=null;$('preview').style.removeProperty('--custom-background');$('preview').classList.remove('custom-background');$('background-clear').hidden=true;$('background-label').textContent='JPG · PNG / 최대 20MB';custom.setAttribute('aria-pressed','false');$('background-file').value='';applyTheme(selectedTheme);});
+$('background-clear').addEventListener('click',()=>{files.background=null;if(backgroundUrl)URL.revokeObjectURL(backgroundUrl);backgroundUrl=null;$('preview').style.removeProperty('--custom-background');$('preview').classList.remove('custom-background');$('background-clear').hidden=true;$('background-label').textContent='JPG · PNG / 최대 20MB';custom.setAttribute('aria-pressed','false');$('background-file').value='';applyTheme(selectedTheme);
+function applyAspect(id){
+  const format=getVideoFormat(id);selectedAspect=format.id;
+  $('preview').classList.toggle('portrait',format.id==='portrait');
+  $('preview').dataset.aspect=format.id;
+  $('output-spec').textContent=format.label;
+  document.querySelectorAll('.aspect-button').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.aspect===format.id)));
+  updateLyrics();
+}
+for(const format of VIDEO_FORMATS){
+  const button=document.createElement('button');button.type='button';button.className='aspect-button';button.dataset.aspect=format.id;button.textContent=format.name;
+  button.addEventListener('click',()=>applyAspect(format.id));$('aspect-toggle').append(button);
+}
+if(titleInput){
+  titleInput.addEventListener('input',()=>{
+    const value=titleInput.value.trim();
+    $('track-title').textContent=value||(files.audio?files.audio.name.replace(/\.[^.]+$/,''):'당신의 음악이 시작될 자리');
+  });
+}});
 applyTheme(selectedTheme);
+function applyAspect(id){
+  const format=getVideoFormat(id);selectedAspect=format.id;
+  $('preview').classList.toggle('portrait',format.id==='portrait');
+  $('preview').dataset.aspect=format.id;
+  $('output-spec').textContent=format.label;
+  document.querySelectorAll('.aspect-button').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.aspect===format.id)));
+  updateLyrics();
+}
+for(const format of VIDEO_FORMATS){
+  const button=document.createElement('button');button.type='button';button.className='aspect-button';button.dataset.aspect=format.id;button.textContent=format.name;
+  button.addEventListener('click',()=>applyAspect(format.id));$('aspect-toggle').append(button);
+}
+if(titleInput){
+  titleInput.addEventListener('input',()=>{
+    const value=titleInput.value.trim();
+    $('track-title').textContent=value||(files.audio?files.audio.name.replace(/\.[^.]+$/,''):'당신의 음악이 시작될 자리');
+  });
+}
 const lyricLayouts=new Map(),measureContext=document.createElement('canvas').getContext('2d');
 function lyricLayout(text){const choice=getFont(selectedFont),key=selectedFont+':'+text;if(!lyricLayouts.has(key))lyricLayouts.set(key,createLyricLayout(text,(value,size,weight)=>{measureContext.font=`${choice.activeWeight===400?400:weight} ${size}px ${choice.family}`;return measureContext.measureText(value).width;}));return lyricLayouts.get(key);}
 const loadedFonts=new Map();
@@ -83,7 +120,9 @@ async function select(kind,file){
   try{
     if(kind==='audio'){
       audio.pause();if(audioUrl)URL.revokeObjectURL(audioUrl);audioUrl=URL.createObjectURL(file);audio.src=audioUrl;
-      $('track-title').textContent=file.name.replace(/\.[^.]+$/,'');$('track-subtitle').textContent='재생 버튼으로 음악을 들어보세요';$('audio-label').textContent=file.name;$('play').disabled=false;
+      const defaultTitle=file.name.replace(/\.[^.]+$/,'');
+      if(titleInput)titleInput.value=defaultTitle;
+      $('track-title').textContent=defaultTitle;$('track-subtitle').textContent='재생 버튼으로 음악을 들어보세요';$('audio-label').textContent=file.name;$('play').disabled=false;
      }else if(kind==='background'){
       const bitmap=await createImageBitmap(file);bitmap.close();
       if(backgroundUrl)URL.revokeObjectURL(backgroundUrl);backgroundUrl=URL.createObjectURL(file);
@@ -101,11 +140,16 @@ async function select(kind,file){
 }
 function updateLyrics(){
   if(!cues.length)return;
-  const current=Math.max(0,cues.findLastIndex(cue=>cue.start<=audio.currentTime));
+  const now=Number.isFinite(audio.currentTime)?audio.currentTime:0;
+  const activeIndex=cues.findIndex(cue=>now>=cue.start&&now<=cue.end);
+  const current=activeIndex!==-1?activeIndex:Math.max(0,cues.findLastIndex(cue=>cue.start<=now));
+  const isBreak=activeIndex===-1;
   const rows=[cues[current-1]?.text||'',cues[current].text,cues[current+1]?.text||''];
+  const baseWidth=selectedAspect==='portrait'?1080:1920;
   const container=$('lyrics-preview');container.replaceChildren();
-  rows.forEach((text,i)=>{const p=document.createElement('p');p.className=i===1?'active':'faded';p.style.fontWeight=i===1?String(getFont(selectedFont).activeWeight):'400';if(text){try{const layout=lyricLayout(text);p.style.fontSize=`${(i===1?layout.activeSize:layout.restingSize)/1920*100}cqw`;p.textContent=layout.lines.join('\n');}catch{p.textContent=text;}}container.append(p);});
+  rows.forEach((text,i)=>{const active=i===1&&!isBreak;const p=document.createElement('p');p.className=active?'active':'faded';p.style.fontWeight=active?String(getFont(selectedFont).activeWeight):'400';if(text){try{const layout=lyricLayout(text);p.style.fontSize=`${(active?layout.activeSize:layout.restingSize)/baseWidth*100}cqw`;p.textContent=layout.lines.join('\n');}catch{p.textContent=text;}}container.append(p);});
 }
+applyAspect(selectedAspect);
 for(const kind of Object.keys(files))$(kind+'-file').addEventListener('change',event=>select(kind,event.target.files[0]));
 function updatePlayback(){
   const time=Number.isFinite(audio.currentTime)?audio.currentTime:0,percent=audio.duration?time/audio.duration*100:0;
@@ -131,7 +175,7 @@ async function poll(){
   try{const response=await fetch('/api/status');const value=await response.json();
     if(value.state==='rendering'||value.state==='cancelling'){rendering=true;cancelling=value.state==='cancelling';ready();$('progress').hidden=false;$('progress').value=value.progress;message(value.message);setTimeout(poll,1000);}
     else if(['complete','error','cancelled'].includes(value.state)){rendering=false;cancelling=false;currentRun=null;ready();$('render').innerHTML='영상 만들기 <span>↗</span>';$('progress').hidden=true;message(value.message,value.state==='error');$('download').hidden=value.state!=='complete';}
-  }catch{rendering=false;ready();message('화면 서버와 연결이 끊겼습니다. Codex에서 서버 상태를 확인해주세요.',true);}
+  }catch{rendering=false;ready();message('화면 서버와 연결이 끊겼습니다. 앱을 다시 실행한 뒤 새로고침해주세요.',true);}
 }
 $('render').addEventListener('click',async()=>{
   const run={controller:new AbortController(),started:false,starting:false,cancelRequested:false};currentRun=run;
@@ -145,7 +189,10 @@ $('render').addEventListener('click',async()=>{
     }
     if(run.cancelRequested)throw new DOMException('취소','AbortError');
     run.starting=true;
-    const response=await fetch('/api/render',{method:'POST',headers:{'X-MusicStep-Token':token,'X-MusicStep-Theme':selectedTheme,'X-MusicStep-Font':selectedFont,'X-Use-Default-Cover':files.cover?'0':'1','X-Use-Background':files.background&&$('preview').classList.contains('custom-background')?'1':'0'}});if(!response.ok)throw new Error((await response.json()).error);
+    const customTitle=titleInput?titleInput.value.trim():'';
+    const headers={'X-MusicStep-Token':token,'X-MusicStep-Theme':selectedTheme,'X-MusicStep-Font':selectedFont,'X-MusicStep-Aspect':selectedAspect,'X-Use-Default-Cover':files.cover?'0':'1','X-Use-Background':files.background&&$('preview').classList.contains('custom-background')?'1':'0'};
+    if(customTitle)headers['X-MusicStep-Title']=encodeURIComponent(customTitle);
+    const response=await fetch('/api/render',{method:'POST',headers});if(!response.ok)throw new Error((await response.json()).error);
     run.started=true;
     if(run.cancelRequested)await cancelServer();
     poll();

@@ -1,6 +1,6 @@
 import http from 'node:http';
 import {createReadStream,createWriteStream} from 'node:fs';
-import {readFile,mkdir,copyFile,stat,writeFile} from 'node:fs/promises';
+import {readFile,mkdir,copyFile,stat,writeFile,unlink,rm} from 'node:fs/promises';
 import {pipeline} from 'node:stream/promises';
 import {Transform} from 'node:stream';
 import {randomUUID,timingSafeEqual} from 'node:crypto';
@@ -12,6 +12,7 @@ import {prepareProject} from './project-paths.mjs';
 import {stopProcessTree,releaseCancelledLock} from './cancel-job.mjs';
 import {getTheme} from '../src/themes.mjs';
 import {FONTS,getFont} from '../src/fonts.mjs';
+import {getVideoFormat} from '../src/video-format.mjs';
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const kinds={background:{extensions:['.jpg','.jpeg','.png'],limit:20*1024*1024},audio:{extensions:['.mp3','.wav'],limit:256*1024*1024},cover:{extensions:['.jpg','.jpeg','.png'],limit:20*1024*1024},srt:{extensions:['.srt'],limit:2*1024*1024}};
@@ -42,7 +43,7 @@ export function createUiServer(){
       if(req.headers['sec-fetch-site']==='cross-site')throw fail('다른 사이트의 접근은 허용하지 않습니다.',403);
       const url=new URL(req.url,origin),route=url.pathname;
       if(req.method==='GET'){
-        const files={...fontRoutes,'/':'ui/index.html','/app.js':'ui/app.js','/style.css':'ui/style.css','/font.woff2':'public/assets/PretendardVariable.woff2','/fonts.mjs':'src/fonts.mjs','/parse-srt.mjs':'scripts/parse-srt.mjs','/lyric-layout.mjs':'src/lyric-layout.mjs','/themes.mjs':'src/themes.mjs','/sample/audio':'samples/demo/안전 버전 테스트.wav','/sample/cover':'samples/demo/cover.png','/sample/srt':'samples/demo/lyrics.srt'};
+        const files={...fontRoutes,'/':'ui/index.html','/app.js':'ui/app.js','/style.css':'ui/style.css','/font.woff2':'public/assets/PretendardVariable.woff2','/fonts.mjs':'src/fonts.mjs','/parse-srt.mjs':'scripts/parse-srt.mjs','/lyric-layout.mjs':'src/lyric-layout.mjs','/themes.mjs':'src/themes.mjs','/video-format.mjs':'src/video-format.mjs','/sample/audio':'samples/demo/안전 버전 테스트.wav','/sample/cover':'samples/demo/cover.png','/sample/srt':'samples/demo/lyrics.srt'};
         if(files[route])return await send(path.join(root,files[route]));
         if(route==='/api/session')return json({token});
         if(route==='/api/status')return json({state:job.state,progress:job.progress,message:job.message,download:job.state==='complete'?'/api/download':null});
@@ -72,28 +73,36 @@ export function createUiServer(){
         const destination=path.join(uploadDir,randomUUID()+extension);let size=0;
         const limiter=new Transform({transform(chunk,_encoding,callback){size+=chunk.length;callback(size>settings.limit?fail('파일 크기 제한을 초과했습니다.',413):null,chunk);}});
         await pipeline(req,limiter,createWriteStream(destination,{flags:'wx'}));
-        if(!size)throw fail('빈 파일은 사용할 수 없습니다.');
+        if(!size){await unlink(destination).catch(()=>{});throw fail('빈 파일은 사용할 수 없습니다.');}
+        const previousUpload=uploads.get(kind);
         uploads.set(kind,{file:destination,extension,title:outputName(path.basename(filename,extension)).replace(/_lyric-video\.mp4$/,'')});
+        if(previousUpload&&previousUpload.file!==destination)unlink(previousUpload.file).catch(()=>{});
         return json({ok:true});
       }
       if(req.method==='POST'&&route==='/api/render'){
         if(!['audio','srt'].every(key=>uploads.has(key)))throw fail('음원과 SRT 가사를 선택해주세요. 커버는 생략할 수 있습니다.');
-        let theme,font;try{theme=getTheme(String(req.headers['x-musicstep-theme']||'midnight')).id;font=getFont(String(req.headers['x-musicstep-font']||'pretendard')).id;}catch{throw fail('지원하지 않는 디자인 또는 글꼴입니다.');}
+        let theme,font,aspect,customTitle='';
+        try{
+          theme=getTheme(String(req.headers['x-musicstep-theme']||'midnight')).id;
+          font=getFont(String(req.headers['x-musicstep-font']||'pretendard')).id;
+          aspect=getVideoFormat(String(req.headers['x-musicstep-aspect']||'landscape')).id;
+          if(req.headers['x-musicstep-title']){customTitle=decodeURIComponent(String(req.headers['x-musicstep-title'])).replace(/[\r\n\t]+/g,' ').trim().slice(0,120);}
+        }catch{throw fail('지원하지 않는 디자인, 글꼴, 화면 비율 또는 제목 형식입니다.');}
         busy=true;
         try{
           await prepareProject(root);
-          const id=randomUUID(),input=path.join(root,'.musicstep','ui',id,'input');await mkdir(input,{recursive:true});
+          const id=randomUUID(),jobDir=path.join(root,'.musicstep','ui',id),input=path.join(jobDir,'input');await mkdir(input,{recursive:true});
           const defaultCover={file:path.join(root,'samples','demo','cover.png'),extension:'.png'};
           for(const key of ['audio','cover','srt']){const item=key==='cover'&&(req.headers['x-use-default-cover']==='1'||!uploads.has('cover'))?defaultCover:uploads.get(key);await copyFile(item.file,path.join(input,(key==='audio'?item.title:key)+item.extension));}
-          if(req.headers['x-use-background']==='1'&&uploads.has('background')){const item=uploads.get('background');await copyFile(item.file,path.join(root,'.musicstep','ui',id,'background'+item.extension));}
-          await writeFile(path.join(root,'.musicstep','ui',id,'config.json'),JSON.stringify({theme,font,background:req.headers['x-use-background']==='1'&&uploads.has('background')?'background'+uploads.get('background').extension:null}));
+          if(req.headers['x-use-background']==='1'&&uploads.has('background')){const item=uploads.get('background');await copyFile(item.file,path.join(jobDir,'background'+item.extension));}
+          await writeFile(path.join(jobDir,'config.json'),JSON.stringify({theme,font,aspect,title:customTitle||null,background:req.headers['x-use-background']==='1'&&uploads.has('background')?'background'+uploads.get('background').extension:null}));
           job={state:'rendering',progress:0,message:'입력을 확인하고 영상을 준비하고 있습니다.'};
           const child=spawn(process.execPath,[path.join(root,'scripts','make-video.mjs'),'--job',id],{cwd:root,shell:false,windowsHide:true,detached:process.platform!=='win32',stdio:['ignore','pipe','pipe']});
           const control={child,id,cancelRequested:false};active=control;
           let logs='',buffer='';
           const append=chunk=>{const value=String(chunk);logs=(logs+value).slice(-12000);buffer+=value;const lines=buffer.split(/\r?\n/);buffer=lines.pop();for(const line of lines){const match=line.match(/영상 만드는 중 · (\d+)%/);if(match&&!control.cancelRequested){job.progress=Number(match[1]);job.message=`영상을 만들고 있습니다 · ${match[1]}%`;}}};
           child.stdout.on('data',append);child.stderr.on('data',append);
-          child.once('error',()=>{busy=false;job={state:'error',progress:0,message:'제작 프로세스를 시작하지 못했습니다.'};});
+          child.once('error',()=>{rm(jobDir,{recursive:true,force:true}).catch(()=>{});busy=false;job={state:'error',progress:0,message:'제작 프로세스를 시작하지 못했습니다.'};});
           child.once('close',async code=>{
             try{
               if(control.cancelRequested&&code!==0){
@@ -106,7 +115,7 @@ export function createUiServer(){
               if(relative.startsWith('..')||path.isAbsolute(relative))throw new Error('출력 경로를 확인할 수 없습니다.');
               await stat(result.output);job={state:'complete',progress:100,message:'영상이 완성됐습니다. MP4를 저장하세요.',output:result.output};
             }catch(error){job={state:'error',progress:0,message:error.message||'영상 제작에 실패했습니다.'};}
-            finally{if(active===control)active=null;busy=false;}
+            finally{rm(jobDir,{recursive:true,force:true}).catch(()=>{});if(active===control)active=null;busy=false;}
           });
           return json({ok:true},202);
         }catch(error){busy=false;throw error;}

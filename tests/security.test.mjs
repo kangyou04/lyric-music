@@ -63,6 +63,8 @@ test('malicious-looking SRT stays literal; invalid timing is rejected',()=>{
   assert.equal(parseSrt(value,2)[0].text,'<script>alert(1)</script> $(명령)');
   assert.throws(()=>parseSrt(value,0.5),/초과/);
   assert.throws(()=>parseSrt(value+'\n\n2\n00:00:00,500 --> 00:00:01,500\n겹침',2),/겹치는/);
+  const relaxed=parseSrt('1\n0:00:00,000 --> 0:00:01,000\n첫 줄\n\n2\n0:00:00,970 --> 0:00:02,000\n둘째 줄',3);
+  assert.equal(relaxed.length,2);assert.equal(relaxed[1].start,1);
 });
 test('UTF-16 Korean subtitle is decoded and normalized without executing content',()=>{
   const value='1\n00:00:00,000 --> 00:00:01,000\n안녕하세요';

@@ -45,4 +45,12 @@ test('render with incomplete inputs fails before launching a worker',()=>withSer
 }));
 test('server cannot expose project configuration or arbitrary files',()=>withServer(async base=>{
   for(const route of ['/package.json','/.npmrc','/api/download','/scripts/environment.mjs'])assert.equal((await fetch(base+route)).status,404);
+  assert.equal((await fetch(base+'/video-format.mjs')).status,200);
+}));
+test('render rejects invalid aspect ratio header',()=>withServer(async base=>{
+  const {token}=await (await fetch(base+'/api/session')).json();
+  assert.equal((await fetch(base+'/api/upload/audio',{method:'PUT',headers:{'X-MusicStep-Token':token,'X-Filename':'a.mp3'},body:'data'})).status,200);
+  assert.equal((await fetch(base+'/api/upload/srt',{method:'PUT',headers:{'X-MusicStep-Token':token,'X-Filename':'a.srt'},body:'1\n00:00:00,000 --> 00:00:01,000\nhi'})).status,200);
+  const response=await fetch(base+'/api/render',{method:'POST',headers:{'X-MusicStep-Token':token,'X-MusicStep-Aspect':'invalid'}});
+  assert.equal(response.status,400);
 }));
