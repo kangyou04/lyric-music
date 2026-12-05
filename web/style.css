@@ -398,12 +398,21 @@ header {
 .pc-banner strong { font-size: 12px; }
 .pc-banner p { margin: 3px 0 0; font-size: 11px; color: var(--ui-muted); line-height: 1.45; }
 .pc-link {
-  align-self: flex-start;
-  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--ui-accent);
+  background: var(--ui-surface);
+  font-size: 12px;
   font-weight: 700;
   color: var(--ui-accent);
   text-decoration: none;
+  text-align: center;
 }
+.pc-link:hover { background: var(--ui-chip-active-bg); }
 
 .share-bar {
   margin-top: 18px;
@@ -449,7 +458,8 @@ footer {
   main { padding: 14px 14px 28px; }
   .privacy { display: none; }
   .music-heading { font-size: 21px; }
-  .studio-grid { grid-template-columns: 1fr; gap: 14px; }
+  .studio-grid { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .panel-card, .share-bar, .preview-wrap, .inputs, .upload, .title-field { min-width: 0; max-width: 100%; overflow-wrap: break-word; word-break: keep-all; }
   .control-column { position: static; }
   .canvas-stage[data-aspect="portrait"] { max-width: 260px; }
   .theme-list { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; }
