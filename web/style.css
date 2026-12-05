@@ -370,10 +370,13 @@ header {
 .status-box { display: grid; gap: 8px; font-size: 11px; color: var(--ui-muted); line-height: 1.5; }
 .status-box.error { color: #ff8e99; }
 .status-box progress { width: 100%; height: 7px; accent-color: var(--ui-accent); }
-.download {
+.result-video { width: 100%; max-height: 360px; border-radius: 10px; background: #000; border: 1px solid var(--ui-border); }
+.result-actions { display: grid; gap: 8px; }
+.download, .share-video-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  width: 100%;
   padding: 11px 14px;
   border-radius: 10px;
   background: var(--ui-surface-2);
@@ -383,6 +386,7 @@ header {
   font-weight: 700;
   text-decoration: none;
 }
+.share-video-btn { background: var(--ui-cta-bg); color: var(--ui-cta-ink); border-color: var(--ui-cta-bg); }
 
 .pc-banner {
   display: flex;

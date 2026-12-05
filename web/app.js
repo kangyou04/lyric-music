@@ -25,6 +25,8 @@ const state = {
   recording: false,
   recorder: null,
   downloadUrl: null,
+  resultBlob: null,
+  resultName: '',
   cancelRequested: false
 };
 
@@ -187,7 +189,8 @@ function handleAudio(file) {
   titleInput.value = cleanTitle;
   $('audio-label').textContent = file.name;
   $('play').disabled = false;
-  $('download').hidden = true;
+  $('result-actions').hidden = true;
+  $('result-video').hidden = true;
   updateReady();
   setStatus(state.cues.length ? '준비됐습니다. 영상 만들기 버튼을 눌러 제작하세요.' : '음원이 준비됐습니다. 이제 SRT 가사 파일을 선택해주세요.');
   drawFrame();
@@ -231,7 +234,8 @@ $('srt-file').addEventListener('change', async e => {
     const enc = buf[0] === 0xff && buf[1] === 0xfe ? 'utf-16le' : buf[0] === 0xfe && buf[1] === 0xff ? 'utf-16be' : 'utf-8';
     state.cues = parseSrt(new TextDecoder(enc, { fatal: true }).decode(buf));
     $('srt-label').textContent = `${file.name} · ${state.cues.length}구간`;
-    $('download').hidden = true;
+    $('result-actions').hidden = true;
+    $('result-video').hidden = true;
     updateReady();
     setStatus(state.audioFile ? '준비됐습니다. 영상 만들기 버튼을 눌러 제작하세요.' : '가사가 준비됐습니다. 음원 파일을 선택해주세요.');
     drawFrame();
@@ -286,10 +290,20 @@ $('play').addEventListener('click', async () => {
   try { await ensureAudioGraph(); await audio.play(); } catch (err) { setStatus(err.message, true); }
 });
 
-// Canvas drawing helpers
+// Canvas drawing helpers (with Safari/iOS fallback for roundRect)
 function drawRoundedRect(x, y, w, h, r) {
+  const rad = Math.max(0, Math.min(r, w / 2, h / 2));
   ctx.beginPath();
-  ctx.roundRect(x, y, w, h, r);
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(x, y, w, h, rad);
+  } else {
+    ctx.moveTo(x + rad, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rad);
+    ctx.arcTo(x + w, y + h, x, y + h, rad);
+    ctx.arcTo(x, y + h, x, y, rad);
+    ctx.arcTo(x, y, x + w, y, rad);
+    ctx.closePath();
+  }
 }
 
 function drawCoverImage(img, x, y, w, h, r) {
@@ -498,72 +512,107 @@ function drawFrame() {
   ctx.fillText(clock(audio.duration || 0), vizX + vizW, barY + 14);
 }
 
-// Video Recording (Canvas + Audio -> MP4/WebM)
-function pickMimeType() {
-  const candidates = [
-    'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+// Video Recording (Canvas + Audio -> MP4/WebM with multi-codec fallback for mobile)
+function candidateMimeTypes() {
+  const list = [
+    'video/mp4;codecs=avc1,mp4a.40.2',
     'video/mp4',
     'video/webm;codecs=vp9,opus',
     'video/webm;codecs=vp8,opus',
-    'video/webm'
+    'video/webm',
+    ''
   ];
-  for (const type of candidates) {
-    if (window.MediaRecorder?.isTypeSupported?.(type)) return type;
+  return list.filter(t => !t || window.MediaRecorder?.isTypeSupported?.(t));
+}
+
+function createBestRecorder(stream, videoBitsPerSecond) {
+  let lastError = null;
+  for (const mimeType of candidateMimeTypes()) {
+    try {
+      const options = { videoBitsPerSecond, ...(mimeType ? { mimeType } : {}) };
+      const rec = new MediaRecorder(stream, options);
+      return { recorder: rec, mimeType: rec.mimeType || mimeType };
+    } catch (err) {
+      lastError = err;
+    }
   }
-  return '';
+  throw lastError || new Error('이 브라우저에서 지원하는 영상 녹화 코덱을 찾지 못했습니다.');
 }
 
 $('render').addEventListener('click', async () => {
   if (!state.audioFile || !state.cues.length || state.recording) return;
-  if (typeof MediaRecorder === 'undefined' || !canvas.captureStream) {
-    setStatus('현재 브라우저는 영상 녹화를 지원하지 않습니다. Chrome 또는 최신 Safari를 이용해주세요.', true);
+  if (typeof MediaRecorder === 'undefined' || typeof canvas.captureStream !== 'function') {
+    setStatus('현재 브라우저는 영상 녹화를 지원하지 않습니다. 최신 Chrome 또는 Safari에서 열어주세요.', true);
     return;
   }
-  const mimeType = pickMimeType();
   state.recording = true;
   state.cancelRequested = false;
-  $('download').hidden = true;
+  $('result-actions').hidden = true;
+  $('result-video').hidden = true;
   $('progress').hidden = false;
   $('progress').value = 0;
   $('render').textContent = '녹화·인코딩 중…';
   updateReady();
 
+  let videoStream = null;
+  let drawTimer = null;
+  let cancelTimer = null;
   try {
     await ensureAudioGraph();
     audio.pause();
+    if (audio.readyState < 2) {
+      await new Promise((resolve, reject) => {
+        const ok = () => { audio.removeEventListener('canplay', ok); audio.removeEventListener('error', fail); resolve(); };
+        const fail = () => { audio.removeEventListener('canplay', ok); audio.removeEventListener('error', fail); reject(new Error('음원을 불러오지 못했습니다.')); };
+        audio.addEventListener('canplay', ok);
+        audio.addEventListener('error', fail);
+        audio.load();
+      });
+    }
     audio.currentTime = 0;
-    const videoStream = canvas.captureStream(30);
-    const combined = new MediaStream([
-      ...videoStream.getVideoTracks(),
-      ...mediaDest.stream.getAudioTracks()
-    ]);
-    const chunks = [];
-    const recorder = new MediaRecorder(combined, {
-      ...(mimeType ? { mimeType } : {}),
-      videoBitsPerSecond: state.quality === 1080 ? 5_000_000 : 3_000_000
-    });
+    drawFrame();
+
+    videoStream = canvas.captureStream(30);
+    const tracks = [...videoStream.getVideoTracks()];
+    if (mediaDest && mediaDest.stream.getAudioTracks().length) {
+      tracks.push(...mediaDest.stream.getAudioTracks());
+    }
+    const combined = new MediaStream(tracks);
+    const bitrate = state.quality === 1080 ? 4_500_000 : 2_600_000;
+    const { recorder, mimeType } = createBestRecorder(combined, bitrate);
     state.recorder = recorder;
 
+    const chunks = [];
     recorder.ondataavailable = e => { if (e.data && e.data.size > 0) chunks.push(e.data); };
-    const stopped = new Promise(resolve => { recorder.onstop = resolve; });
+    const stopped = new Promise((resolve, reject) => {
+      recorder.onstop = resolve;
+      recorder.onerror = e => reject(e.error || new Error('녹화 중 오류가 발생했습니다.'));
+    });
 
-    recorder.start(500);
+    // Keep drawing frames steadily even if rAF slows on mobile
+    drawTimer = setInterval(drawFrame, 33);
+    recorder.start();
     setStatus('영상 녹화·인코딩 중 · 0% (화면을 켜둔 채 잠시 기다려주세요)');
-    await audio.play();
 
-    const ended = new Promise(resolve => {
+    await audio.play();
+    loop();
+
+    await new Promise(resolve => {
       const onEnd = () => { audio.removeEventListener('ended', onEnd); resolve(); };
       audio.addEventListener('ended', onEnd);
-      const checkCancel = setInterval(() => {
-        if (state.cancelRequested) { clearInterval(checkCancel); audio.removeEventListener('ended', onEnd); resolve(); }
+      cancelTimer = setInterval(() => {
+        if (state.cancelRequested || recorder.state === 'inactive') {
+          audio.removeEventListener('ended', onEnd);
+          resolve();
+        }
       }, 150);
     });
 
-    await ended;
+    clearInterval(cancelTimer);
+    clearInterval(drawTimer);
     audio.pause();
     if (recorder.state !== 'inactive') recorder.stop();
     await stopped;
-    videoStream.getTracks().forEach(tr => tr.stop());
 
     if (state.cancelRequested) {
       setStatus('영상 제작을 취소했습니다.');
@@ -571,25 +620,56 @@ $('render').addEventListener('click', async () => {
     }
 
     const blob = new Blob(chunks, { type: recorder.mimeType || mimeType || 'video/webm' });
+    if (!blob.size) {
+      throw new Error('영상 데이터가 비어 있습니다. 외부 브라우저(Chrome/Safari)에서 다시 시도하거나 화질을 720p로 낮춰주세요.');
+    }
     const ext = (blob.type || '').includes('mp4') ? 'mp4' : 'webm';
+    const fileName = `${state.title.replace(/[\\/:*?"<>|]/g, '_')}_${state.aspect}.${ext}`;
     if (state.downloadUrl) URL.revokeObjectURL(state.downloadUrl);
     state.downloadUrl = URL.createObjectURL(blob);
+    state.resultBlob = blob;
+    state.resultName = fileName;
+
+    const vid = $('result-video');
+    vid.src = state.downloadUrl;
+    vid.hidden = false;
+
     const dl = $('download');
     dl.href = state.downloadUrl;
-    dl.download = `${state.title.replace(/[\\/:*?"<>|]/g, '_')}_${state.aspect}.${ext}`;
+    dl.download = fileName;
     dl.textContent = `완성된 영상 저장 (.${ext.toUpperCase()}) ↓`;
-    dl.hidden = false;
+
+    const shareVideoBtn = $('share-video');
+    try {
+      const testFile = new File([blob], fileName, { type: blob.type || `video/${ext}` });
+      shareVideoBtn.hidden = !(navigator.canShare && navigator.canShare({ files: [testFile] }));
+    } catch {
+      shareVideoBtn.hidden = true;
+    }
+
+    $('result-actions').hidden = false;
     $('progress').value = 100;
-    setStatus(`완성됐습니다! (${(blob.size / 1024 / 1024).toFixed(1)}MB) 아래 버튼으로 기기에 저장하세요.`);
+    setStatus(`완성됐습니다! (${(blob.size / 1024 / 1024).toFixed(1)}MB · .${ext.toUpperCase()}) 아래 버튼으로 저장하세요.`);
   } catch (err) {
-    setStatus(err.message || '영상 생성 중 오류가 발생했습니다.', true);
+    setStatus(`생성 실패: ${err?.message || '알 수 없는 오류'} (Chrome/Safari에서 다시 시도해보세요)`, true);
   } finally {
+    if (cancelTimer) clearInterval(cancelTimer);
+    if (drawTimer) clearInterval(drawTimer);
+    if (videoStream) videoStream.getTracks().forEach(tr => tr.stop());
     state.recording = false;
     state.recorder = null;
     $('render').innerHTML = '영상 만들기 <span>↗</span>';
     $('progress').hidden = true;
     updateReady();
   }
+});
+
+$('share-video').addEventListener('click', async () => {
+  if (!state.resultBlob || !navigator.share) return;
+  try {
+    const file = new File([state.resultBlob], state.resultName, { type: state.resultBlob.type || 'video/mp4' });
+    await navigator.share({ files: [file], title: state.title });
+  } catch {}
 });
 
 $('cancel').addEventListener('click', () => {
