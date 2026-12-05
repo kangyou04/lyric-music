@@ -5,10 +5,22 @@ import {FONTS,getFont} from '/fonts.mjs';
 import {VIDEO_FORMATS,getVideoFormat} from '/video-format.mjs';
 const $=id=>document.getElementById(id);
 const files={audio:null,cover:null,srt:null,background:null};let cues=[],audioUrl,coverUrl,backgroundUrl,rendering=false,token,currentRun=null,cancelling=false,selectedTheme='midnight',selectedFont='pretendard',selectedAspect='landscape',fontLoading=false;
-const audio=$('audio'),status=$('status'),titleInput=$('title-input');
+const audio=$('audio'),status=$('status'),titleInput=$('title-input'),colorModeBtn=$('color-mode');
+function applyColorMode(mode,{persist=false}={}){
+  const dark=mode==='dark';
+  document.documentElement.dataset.colorMode=dark?'dark':'light';
+  if(colorModeBtn){colorModeBtn.setAttribute('aria-pressed',String(dark));colorModeBtn.textContent=dark?'라이트 모드':'다크 모드';}
+  if(persist){try{localStorage.setItem('lyric-music-color-mode',dark?'dark':'light');}catch{}}
+}
+{
+  let saved=null;try{saved=localStorage.getItem('lyric-music-color-mode');}catch{}
+  const initial=saved==='dark'||saved==='light'?saved:(window.matchMedia?.('(prefers-color-scheme: dark)').matches?'dark':'light');
+  applyColorMode(initial);
+  colorModeBtn?.addEventListener('click',()=>applyColorMode(document.documentElement.dataset.colorMode==='dark'?'light':'dark',{persist:true}));
+}
 const stamp=value=>`${Math.floor(value/60).toString().padStart(2,'0')}:${Math.floor(value%60).toString().padStart(2,'0')}`;
 const message=(text,error=false)=>{status.textContent=text;$('status-box').classList.toggle('error',error);};
-const ready=()=>{$('render').disabled=rendering||fontLoading||!files.audio||!files.srt;$('cancel').hidden=!rendering;$('cancel').disabled=cancelling;for(const kind of Object.keys(files))$(kind+'-file').disabled=rendering;$('sample').disabled=rendering;$('background-change').disabled=rendering;$('background-clear').disabled=rendering;$('font-select').disabled=rendering||fontLoading;if(titleInput)titleInput.disabled=rendering;document.querySelectorAll('.theme-card,.aspect-button').forEach(button=>button.disabled=rendering);};
+const ready=()=>{$('render').disabled=rendering||fontLoading||!files.audio||!files.srt;$('cancel').hidden=!rendering;$('cancel').disabled=cancelling;for(const kind of Object.keys(files))$(kind+'-file').disabled=rendering;$('background-change').disabled=rendering;$('background-clear').disabled=rendering;$('font-select').disabled=rendering||fontLoading;if(titleInput)titleInput.disabled=rendering;document.querySelectorAll('.theme-card,.aspect-button').forEach(button=>button.disabled=rendering);};
 async function cancelServer(){
   token??=(await (await fetch('/api/session')).json()).token;
   const response=await fetch('/api/cancel',{method:'POST',headers:{'X-MusicStep-Token':token}});
@@ -167,10 +179,6 @@ audio.addEventListener('pause',()=>{$('preview').classList.remove('playing');$('
 audio.addEventListener('error',()=>message('이 음원은 브라우저에서 재생할 수 없습니다. 정상 MP3 또는 WAV를 선택해주세요.',true));
 $('play').addEventListener('click',async()=>{if(!audio.paused){audio.pause();return;}try{await prepareVisualizer();await audio.play();}catch(error){message(error.message,true);}});
 const zone=$('drop-zone');zone.addEventListener('dragover',event=>{event.preventDefault();zone.classList.add('dragover');});zone.addEventListener('dragleave',()=>zone.classList.remove('dragover'));zone.addEventListener('drop',event=>{event.preventDefault();zone.classList.remove('dragover');select('audio',event.dataTransfer.files[0]);});
-$('sample').addEventListener('click',async()=>{
-  try{for(const [kind,name] of [['audio','안전 버전 테스트.wav'],['cover','cover.png'],['srt','lyrics.srt']]){const response=await fetch('/sample/'+kind);if(!response.ok)throw new Error('샘플을 읽을 수 없습니다.');await select(kind,new File([await response.blob()],name));}}
-  catch(error){message(error.message,true);}
-});
 async function poll(){
   try{const response=await fetch('/api/status');const value=await response.json();
     if(value.state==='rendering'||value.state==='cancelling'){rendering=true;cancelling=value.state==='cancelling';ready();$('progress').hidden=false;$('progress').value=value.progress;message(value.message);setTimeout(poll,1000);}
@@ -199,3 +207,39 @@ $('render').addEventListener('click',async()=>{
   }catch(error){rendering=false;cancelling=false;currentRun=null;ready();$('render').textContent='영상 만들기 ↗';message(run.cancelRequested?'제작을 취소했습니다. 선택한 파일은 그대로 유지됩니다.':error.message,!run.cancelRequested);}
 });
 fetch('/api/status').then(response=>response.json()).then(value=>{if(value.state==='rendering'||value.state==='cancelling'){rendering=true;ready();poll();}}).catch(()=>{});
+const SHARE_URL='https://github.com/kangyou04/lyric-music';
+const SHARE_TITLE='리릭 뮤직 · MP3와 SRT로 만드는 무료 로컬 리릭비디오 제작기';
+const shareFeedback=$('share-feedback');
+let shareTimer;
+function showShareFeedback(text){
+  if(!shareFeedback)return;
+  shareFeedback.textContent=text;
+  clearTimeout(shareTimer);
+  shareTimer=setTimeout(()=>{shareFeedback.textContent='';},2800);
+}
+async function copyShareLink(){
+  try{
+    if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(SHARE_URL);}
+    else{const area=document.createElement('textarea');area.value=SHARE_URL;area.style.position='fixed';area.style.opacity='0';document.body.append(area);area.select();document.execCommand('copy');area.remove();}
+    showShareFeedback('배포 링크를 복사했습니다.');
+  }catch{showShareFeedback('링크 복사에 실패했습니다. 주소창에서 직접 복사해주세요.');}
+}
+$('share-actions')?.addEventListener('click',async event=>{
+  const button=event.target.closest('button[data-share]');
+  if(!button)return;
+  const target=button.dataset.share;
+  const u=encodeURIComponent(SHARE_URL),t=encodeURIComponent(SHARE_TITLE);
+  if(target==='copy'){await copyShareLink();return;}
+  if(target==='native'){
+    if(navigator.share){try{await navigator.share({title:SHARE_TITLE,text:SHARE_TITLE,url:SHARE_URL});showShareFeedback('공유 창을 열었습니다.');return;}catch{return;}}
+    await copyShareLink();return;
+  }
+  const urls={
+    x:`https://twitter.com/intent/tweet?text=${t}&url=${u}`,
+    threads:`https://www.threads.net/intent/post?text=${encodeURIComponent(SHARE_TITLE+' '+SHARE_URL)}`,
+    line:`https://social-plugins.line.me/lineit/share?url=${u}`,
+    naver:`https://share.naver.com/web/shareView?url=${u}&title=${t}`,
+    facebook:`https://www.facebook.com/sharer/sharer.php?u=${u}`
+  };
+  if(urls[target]){window.open(urls[target],'_blank','noopener,noreferrer');showShareFeedback(`${button.textContent} 공유 창을 열었습니다.`);}
+});
