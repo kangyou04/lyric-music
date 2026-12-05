@@ -102,9 +102,22 @@ header {
   letter-spacing: .5px;
 }
 
-.header-actions { display: flex; align-items: center; gap: 10px; }
+.header-actions { display: flex; align-items: center; gap: 8px; }
 .privacy { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--ui-muted); }
 .privacy i { width: 6px; height: 6px; border-radius: 50%; background: #6ea87a; }
+
+.header-dl {
+  border: 1px solid var(--ui-accent);
+  background: var(--ui-chip-active-bg);
+  color: var(--ui-accent);
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 11px;
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.header-dl:hover { background: var(--ui-cta-bg); color: var(--ui-cta-ink); }
 
 .mode-toggle {
   border: 1px solid var(--ui-border);
