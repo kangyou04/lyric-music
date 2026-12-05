@@ -6,7 +6,7 @@ using System.Threading;
 using System.Windows.Forms;
 using System.Text.RegularExpressions;
 [assembly:System.Reflection.AssemblyTitle("리릭 뮤직")]
-[assembly:System.Reflection.AssemblyVersion("1.3.0.0")]
+[assembly:System.Reflection.AssemblyVersion("1.3.1.0")]
 class Launcher {
  static Process server, browser; static NotifyIcon tray; static bool closing; static string root=AppDomain.CurrentDomain.BaseDirectory;
  static string Quote(string value){return "\""+value+"\"";}
