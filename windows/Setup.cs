@@ -11,7 +11,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Win32;
 [assembly:AssemblyTitle("리릭 뮤직 설치")]
-[assembly:AssemblyVersion("1.2.2.0")]
+[assembly:AssemblyVersion("1.3.0.0")]
 partial class Setup {
  const string AppId="LyricMusic.Desktop.2026";
  const string RegKey=@"Software\Microsoft\Windows\CurrentVersion\Uninstall\LyricMusic";
@@ -62,7 +62,7 @@ partial class Setup {
   }
   File.WriteAllText(marker,AppId);
   if(!args.Contains("/noshortcuts")){Shortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),"리릭 뮤직.lnk"),root);string menu=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),"리릭 뮤직");Directory.CreateDirectory(menu);Shortcut(Path.Combine(menu,"리릭 뮤직.lnk"),root);}
-  if(!args.Contains("/noregistry"))using(var key=Registry.CurrentUser.CreateSubKey(RegKey)){key.SetValue("DisplayName","리릭 뮤직");key.SetValue("DisplayVersion","1.2.2");key.SetValue("Publisher","Lyric Music");key.SetValue("InstallLocation",root);key.SetValue("DisplayIcon",Path.Combine(root,"LyricMusic.exe"));key.SetValue("UninstallString",Quote(Path.Combine(root,"Uninstall.exe")));key.SetValue("NoModify",1);key.SetValue("NoRepair",1);}
+  if(!args.Contains("/noregistry"))using(var key=Registry.CurrentUser.CreateSubKey(RegKey)){key.SetValue("DisplayName","리릭 뮤직");key.SetValue("DisplayVersion","1.3.0");key.SetValue("Publisher","Lyric Music");key.SetValue("InstallLocation",root);key.SetValue("DisplayIcon",Path.Combine(root,"LyricMusic.exe"));key.SetValue("UninstallString",Quote(Path.Combine(root,"Uninstall.exe")));key.SetValue("NoModify",1);key.SetValue("NoRepair",1);}
   Report(100);
 #endif
  }
