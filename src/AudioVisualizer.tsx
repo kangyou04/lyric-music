@@ -21,6 +21,6 @@ export function AudioVisualizer({spectrum,time,accent='#ff99d0',foreground='#fff
     : {position:'absolute' as const,left:136,top:750,width:610,height:70,display:'flex',alignItems:'end',gap:5};
   return <div style={boxStyle}>{Array.from({length:60},(_,i)=>{
     const energy=data.frames[lower][i]*(1-fraction)+data.frames[upper][i]*fraction;
-    return <div key={i} style={{width:barWidth,height:7+63*energy,background:i<12?accent:foreground,boxShadow:i<12?`0 0 10px ${accent}66`:undefined}}/>;
+    return <div key={i} style={{width:barWidth,height:7+63*energy,borderRadius:999,background:i<14?accent:`${foreground}cc`,boxShadow:i<14?`0 0 12px ${accent}66`:undefined}}/>;
   })}</div>;
 }

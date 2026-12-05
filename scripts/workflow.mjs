@@ -31,7 +31,7 @@ export async function inspectAudio(file){
     // Count decoded samples, not container padding or version-dependent progress timestamps.
     // Stream to avoid buffering the full track merely to determine its duration.
     const bytes=await new Promise((resolve,reject)=>{
-      const child=spawn(mediaTool('ffmpeg'),['-v','error','-xerror','-protocol_whitelist','file,pipe','-i',file,'-map','0:a:0','-vn','-sn','-dn','-ac','1','-ar','48000','-f','s16le','pipe:1'],{stdio:['ignore','pipe','pipe'],shell:false,windowsHide:true});
+      const child=spawn(mediaTool('ffmpeg'),['-v','error','-xerror','-threads','0','-protocol_whitelist','file,pipe','-i',file,'-map','0:a:0','-vn','-sn','-dn','-ac','1','-ar','48000','-f','s16le','pipe:1'],{stdio:['ignore','pipe','pipe'],shell:false,windowsHide:true});
       let count=0,stderr='';
       child.stdout.on('data',chunk=>{count+=chunk.length;});
       child.stderr.on('data',chunk=>{stderr=(stderr+chunk).slice(-16000);});
